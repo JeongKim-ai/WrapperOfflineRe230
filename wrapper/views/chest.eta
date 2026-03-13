@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chess vs Rival</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --light-square: #f0d9b5;
+            --dark-square: #b58863;
+            --highlight: rgba(255, 255, 0, 0.4);
+            --last-move: rgba(186, 202, 43, 0.6);
+        }
+
+        .chess-board {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            aspect-ratio: 1 / 1;
+            width: 100%;
+            max-width: 560px;
+            user-select: none;
+        }
+
+        .square {
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+        }
+
+        .square.light { background-color: var(--light-square); }
+        .square.dark { background-color: var(--dark-square); }
+        .square.selected { background-color: #f6f669; }
+        
+        .square.valid-target::after {
+            content: "";
+            width: 20%;
+            height: 20%;
+            background: rgba(0, 0, 0, 0.1);
+            border-radius: 50%;
+        }
+
+        .piece { 
+            width: 90%; 
+            height: 90%; 
+            z-index: 10;
+            transition: transform 0.1s ease;
+        }
+        
+        .piece:active { transform: scale(1.1); }
+
+        .thinking-overlay {
+            background: rgba(0,0,0,0.05);
+            pointer-events: none;
+        }
+
+        #game-container.hidden-game {
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-zinc-900 text-zinc-100 min-h-screen flex items-center justify-center p-4">
+
+    <!-- Choice Screen -->
+    <div id="setup-screen" class="max-w-md w-full text-center space-y-8 animate-in fade-in duration-500">
+        <div>
+            <h1 class="text-5xl font-black tracking-tighter text-white mb-2">CHESS RIVAL</h1>
+            <p class="text-zinc-400">Select your side to start the match</p>
+        </div>
+        
+        <div class="grid grid-cols-2 gap-4">
+            <button onclick="startGame('w')" class="group p-8 bg-zinc-800 rounded-2xl border-2 border-zinc-700 hover:border-white transition-all hover:scale-105 active:scale-95">
+                <div class="text-6xl mb-4 drop-shadow-md">♔</div>
+                <div class="font-bold text-lg">Play White</div>
+                <p class="text-xs text-zinc-500 mt-1">Moves First</p>
+            </button>
+            <button onclick="startGame('b')" class="group p-8 bg-zinc-800 rounded-2xl border-2 border-zinc-700 hover:border-white transition-all hover:scale-105 active:scale-95">
+                <div class="text-6xl mb-4 drop-shadow-md">♚</div>
+                <div class="font-bold text-lg">Play Black</div>
+                <p class="text-xs text-zinc-500 mt-1">Rival Moves First</p>
+            </button>
+        </div>
+    </div>
+
+    <!-- Game Screen -->
+    <div id="game-container" class="hidden-game w-full max-w-5xl flex flex-col lg:flex-row gap-8 items-center justify-center">
+        
+        <div class="flex flex-col gap-4 w-full max-w-[560px]">
+            <div class="flex justify-between items-center bg-zinc-800 px-6 py-4 rounded-xl border border-zinc-700 shadow-xl">
+                <div class="flex items-center gap-4">
+                    <div id="turn-indicator" class="w-4 h-4 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.5)]"></div>
+                    <span id="turn-text" class="font-bold tracking-tight">White's Turn</span>
+                </div>
+                <div id="game-status" class="text-orange-400 font-bold uppercase text-sm tracking-widest"></div>
+            </div>
+
+            <div class="relative group">
+                <div id="board" class="chess-board rounded shadow-2xl overflow-hidden ring-8 ring-zinc-800"></div>
+                <div id="ai-overlay" class="absolute inset-0 thinking-overlay hidden flex items-center justify-center">
+                    <div class="bg-black/40 px-4 py-2 rounded-full text-xs font-bold tracking-widest animate-pulse">RIVAL THINKING...</div>
+                </div>
+            </div>
+
+            <div class="flex gap-2">
+                <button onclick="location.reload()" class="px-6 py-3 bg-zinc-800 hover:bg-zinc-700 rounded-lg font-bold text-sm transition">Change Side</button>
+                <div class="flex-1"></div>
+            </div>
+        </div>
+
+        <div class="w-full lg:w-72 flex flex-col gap-4 self-stretch">
+            <div class="bg-zinc-800 p-5 rounded-xl border border-zinc-700">
+                <div id="side-labels" class="space-y-1">
+                    <p class="text-xs text-zinc-500 font-bold uppercase">Matchup</p>
+                    <div class="flex justify-between items-center">
+                        <span id="player-tag" class="text-sm font-bold">You: </span>
+                        <span class="text-zinc-500 italic text-xs">vs</span>
+                        <span id="rival-tag" class="text-sm font-bold">Rival: </span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-zinc-800 p-5 rounded-xl border border-zinc-700 flex-1 flex flex-col min-h-[300px]">
+                <h3 class="text-xs font-bold text-zinc-500 uppercase mb-3">Move History</h3>
+                <div id="history-list" class="flex-1 overflow-y-auto pr-2 text-sm grid grid-cols-2 gap-x-2"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const PIECES = {
+            wp: '♙', wr: '♖', wn: '♘', wb: '♗', wq: '♕', wk: '♔',
+            bp: '♟', br: '♜', bn: '♞', bb: '♝', bq: '♛', bk: '♚'
+        };
+
+        const VALUES = { p: 10, n: 30, b: 30, r: 50, q: 90, k: 900 };
+
+        class ChessApp {
+            constructor(playerSide) {
+                this.playerSide = playerSide;
+                this.rivalSide = playerSide === 'w' ? 'b' : 'w';
+                this.board = Array(8).fill(null).map(() => Array(8).fill(null));
+                this.turn = 'w';
+                this.selected = null;
+                this.moves = [];
+                this.history = [];
+                this.gameOver = false;
+                
+                this.setup();
+                this.render();
+                this.checkRivalTurn();
+            }
+
+            setup() {
+                const row = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
+                for (let i = 0; i < 8; i++) {
+                    this.board[0][i] = { type: row[i], side: 'b' };
+                    this.board[1][i] = { type: 'p', side: 'b' };
+                    this.board[6][i] = { type: 'p', side: 'w' };
+                    this.board[7][i] = { type: row[i], side: 'w' };
+                }
+            }
+
+            getMoves(r, c, board = this.board, ignoreCheck = false) {
+                const p = board[r][c];
+                if (!p) return [];
+                let m = [];
+                const dir = p.side === 'w' ? -1 : 1;
+
+                if (p.type === 'p') {
+                    if (this.on(r + dir, c) && !board[r + dir][c]) {
+                        m.push([r + dir, c]);
+                        if (r === (p.side === 'w' ? 6 : 1) && !board[r + 2 * dir][c]) m.push([r + 2 * dir, c]);
+                    }
+                    [[-1, -1], [-1, 1]].forEach(([dr, dc]) => {
+                        const nr = r + (dr * (p.side === 'w' ? 1 : -1)), nc = c + dc;
+                        if (this.on(nr, nc) && board[nr][nc] && board[nr][nc].side !== p.side) m.push([nr, nc]);
+                    });
+                } else {
+                    const steps = {
+                        r: [[0, 1], [0, -1], [1, 0], [-1, 0]],
+                        b: [[1, 1], [1, -1], [-1, 1], [-1, -1]],
+                        n: [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]],
+                        k: [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+                    };
+                    const typeSteps = p.type === 'q' ? [...steps.r, ...steps.b] : steps[p.type];
+                    const slide = ['r', 'b', 'q'].includes(p.type);
+
+                    typeSteps.forEach(([dr, dc]) => {
+                        let nr = r + dr, nc = c + dc;
+                        while (this.on(nr, nc)) {
+                            if (!board[nr][nc]) m.push([nr, nc]);
+                            else {
+                                if (board[nr][nc].side !== p.side) m.push([nr, nc]);
+                                break;
+                            }
+                            if (!slide) break;
+                            nr += dr; nc += dc;
+                        }
+                    });
+                }
+
+                if (!ignoreCheck) {
+                    m = m.filter(([nr, nc]) => {
+                        const nb = board.map(row => [...row]);
+                        nb[nr][nc] = nb[r][c];
+                        nb[r][c] = null;
+                        return !this.inCheck(p.side, nb);
+                    });
+                }
+                return m;
+            }
+
+            on(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
+
+            inCheck(side, board) {
+                let kr, kc;
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 0; c < 8; c++) {
+                        if (board[r][c]?.type === 'k' && board[r][c]?.side === side) { kr = r; kc = c; }
+                    }
+                }
+                const opp = side === 'w' ? 'b' : 'w';
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 0; c < 8; c++) {
+                        if (board[r][c]?.side === opp) {
+                            const moves = this.getMoves(r, c, board, true);
+                            if (moves.some(([mr, mc]) => mr === kr && mc === kc)) return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            move(fr, fc, tr, tc) {
+                const p = this.board[fr][fc];
+                const captured = this.board[tr][tc];
+                
+                this.board[tr][tc] = p;
+                this.board[fr][fc] = null;
+
+                // Simple promotion to Queen
+                if (p.type === 'p' && (tr === 0 || tr === 7)) p.type = 'q';
+
+                this.history.push({ p: p.type, fr, fc, tr, tc });
+                this.turn = this.turn === 'w' ? 'b' : 'w';
+                this.selected = null;
+                this.moves = [];
+                
+                this.render();
+                this.checkStatus();
+                this.checkRivalTurn();
+            }
+
+            checkStatus() {
+                let any = false;
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 0; c < 8; c++) {
+                        if (this.board[r][c]?.side === this.turn && this.getMoves(r, c).length > 0) any = true;
+                    }
+                }
+                if (!any) {
+                    this.gameOver = true;
+                    document.getElementById('game-status').innerText = this.inCheck(this.turn, this.board) ? "CHECKMATE" : "STALEMATE";
+                } else if (this.inCheck(this.turn, this.board)) {
+                    document.getElementById('game-status').innerText = "CHECK";
+                } else {
+                    document.getElementById('game-status').innerText = "";
+                }
+            }
+
+            checkRivalTurn() {
+                if (!this.gameOver && this.turn === this.rivalSide) {
+                    document.getElementById('ai-overlay').classList.remove('hidden');
+                    setTimeout(() => this.rivalMove(), 600);
+                }
+            }
+
+            rivalMove() {
+                let best = null;
+                let moves = [];
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 0; c < 8; c++) {
+                        if (this.board[r][c]?.side === this.rivalSide) {
+                            this.getMoves(r, c).forEach(([tr, tc]) => moves.push({ fr: r, fc: c, tr, tc }));
+                        }
+                    }
+                }
+
+                if (moves.length === 0) return;
+
+                moves.forEach(m => {
+                    const target = this.board[m.tr][m.tc];
+                    m.score = target ? VALUES[target.type] : 0;
+                    m.score += (Math.random() * 5); // Add personality/variance
+                });
+
+                moves.sort((a, b) => b.score - a.score);
+                const pick = moves[0];
+                document.getElementById('ai-overlay').classList.add('hidden');
+                this.move(pick.fr, pick.fc, pick.tr, pick.tc);
+            }
+
+            click(r, c) {
+                if (this.gameOver || this.turn === this.rivalSide) return;
+                const p = this.board[r][c];
+                
+                if (p && p.side === this.turn) {
+                    this.selected = [r, c];
+                    this.moves = this.getMoves(r, c);
+                } else if (this.selected) {
+                    if (this.moves.some(([mr, mc]) => mr === r && mc === c)) {
+                        this.move(this.selected[0], this.selected[1], r, c);
+                    } else {
+                        this.selected = null;
+                        this.moves = [];
+                    }
+                }
+                this.render();
+            }
+
+            render() {
+                const b = document.getElementById('board');
+                b.innerHTML = '';
+                const last = this.history[this.history.length - 1];
+
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 0; c < 8; c++) {
+                        const sq = document.createElement('div');
+                        sq.className = `square ${(r + c) % 2 ? 'dark' : 'light'}`;
+                        
+                        if (this.selected?.[0] === r && this.selected?.[1] === c) sq.classList.add('selected');
+                        if (last && ((last.fr === r && last.fc === c) || (last.tr === r && last.tc === c))) {
+                            sq.style.backgroundColor = 'var(--last-move)';
+                        }
+                        if (this.moves.some(([mr, mc]) => mr === r && mc === c)) sq.classList.add('valid-target');
+
+                        const p = this.board[r][c];
+                        if (p) {
+                            const pEl = document.createElement('div');
+                            pEl.className = 'piece text-4xl flex items-center justify-center';
+                            pEl.style.color = p.side === 'w' ? '#fff' : '#000';
+                            pEl.style.textShadow = p.side === 'w' ? '0 2px 4px rgba(0,0,0,0.4)' : '0 0 1px rgba(255,255,255,0.8)';
+                            pEl.innerText = PIECES[p.side + p.type];
+                            sq.appendChild(pEl);
+                        }
+
+                        sq.onclick = () => this.click(r, c);
+                        b.appendChild(sq);
+                    }
+                }
+
+                document.getElementById('turn-text').innerText = `${this.turn === 'w' ? 'White' : 'Black'}'s Turn`;
+                document.getElementById('turn-indicator').style.background = this.turn === 'w' ? '#fff' : '#000';
+                
+                const hist = document.getElementById('history-list');
+                hist.innerHTML = '';
+                this.history.forEach((m, i) => {
+                    const item = document.createElement('div');
+                    item.className = "border-b border-zinc-700/50 py-1 font-mono text-xs";
+                    item.innerText = `${i + 1}. ${m.p.toUpperCase()}${'abcdefgh'[m.fc]}${8 - m.fr}→${'abcdefgh'[m.tc]}${8 - m.tr}`;
+                    hist.appendChild(item);
+                });
+                hist.scrollTop = hist.scrollHeight;
+            }
+        }
+
+        function startGame(side) {
+            document.getElementById('setup-screen').classList.add('hidden');
+            document.getElementById('game-container').classList.remove('hidden-game');
+            document.getElementById('player-tag').innerText = `You: ${side === 'w' ? 'White' : 'Black'}`;
+            document.getElementById('rival-tag').innerText = `Rival: ${side === 'w' ? 'Black' : 'White'}`;
+            window.gameInstance = new ChessApp(side);
+        }
+    </script>
+</body>
+</html>

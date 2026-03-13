@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NASCAR Grand Prix: Star Junction 500</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #020617; font-family: 'Segoe UI', sans-serif; touch-action: manipulation; }
+        #game-container { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+        canvas { width: 100%; height: 100%; background: #000; display: block; }
+        .ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        .pointer-events-auto { pointer-events: auto; }
+        
+        .modal {
+            background: rgba(0,0,0,0.95);
+            border: 2px solid #fbbf24;
+            box-shadow: 0 0 30px rgba(251, 191, 36, 0.3);
+        }
+
+        .failed-modal {
+            border-color: #ef4444;
+            box-shadow: 0 0 30px rgba(239, 68, 68, 0.3);
+        }
+
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .boost-active {
+            animation: pulse-red 0.5s infinite;
+            background-color: #ef4444 !important;
+            transform: scale(1.1);
+        }
+        
+        #speed-o { transition: color 0.3s; }
+        .speed-warning { color: #ef4444; text-shadow: 0 0 10px #ef4444; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="road-canvas"></canvas>
+    
+    <div class="ui-layer flex flex-col justify-between p-4">
+        <div class="flex justify-between items-start">
+            <div class="bg-black/60 p-3 rounded border-l-4 border-yellow-500 text-white backdrop-blur-sm">
+                <div id="lap-counter" class="text-xl font-bold uppercase italic text-yellow-500">Lap 1/6</div>
+                <div id="speed-o" class="text-2xl font-black">220 MPH</div>
+            </div>
+            
+            <div id="boost-meter-container" class="hidden flex-1 mx-8 mt-2 bg-gray-900 h-4 rounded-full overflow-hidden border border-white/20">
+                <div id="boost-meter" class="bg-red-500 h-full w-full transition-all duration-100"></div>
+            </div>
+
+            <div class="bg-black/60 p-3 rounded border-r-4 border-blue-500 text-white text-right backdrop-blur-sm">
+                <div class="text-sm uppercase opacity-70">Star Junction Circuit</div>
+                <div id="pos-counter" class="text-2xl font-black italic">POS: 1/6</div>
+            </div>
+        </div>
+
+        <div id="gameplay-ui" class="hidden flex justify-center pb-8 pointer-events-auto">
+            <button id="boost-btn" class="w-24 h-24 rounded-full bg-red-600 border-4 border-white text-white font-black italic flex items-center justify-center shadow-2xl transition-all active:scale-90 select-none">
+                BOOST
+            </button>
+        </div>
+
+        <div id="menu-overlay" class="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/80 z-50">
+            <div class="modal p-8 rounded-xl max-w-md w-full text-center text-white">
+                <h1 class="text-4xl font-black italic mb-2 tracking-tighter text-yellow-500">NASCAR GRAND PRIX</h1>
+                <p class="text-xs uppercase tracking-widest mb-6 text-red-500 font-bold">STAR JUNCTION: 500 MPH LIMIT</p>
+                
+                <div class="mb-6 text-left">
+                    <label class="block text-xs uppercase mb-2 text-gray-400 font-bold">Select Your Country</label>
+                    <div id="country-selector" class="grid grid-cols-3 gap-2 max-h-48 overflow-y-auto p-2 bg-white/5 rounded"></div>
+                </div>
+
+                <button id="start-btn" class="w-full bg-yellow-500 hover:bg-yellow-400 text-black font-black py-4 rounded-lg uppercase italic transition-all transform active:scale-95 shadow-lg shadow-yellow-500/20">
+                    Start Race
+                </button>
+                <p class="mt-4 text-[10px] text-gray-400">Taps to steer • Hold BOOST to reach 500 MPH • Win 6 laps to unlock next country</p>
+            </div>
+        </div>
+
+        <div id="result-overlay" class="hidden pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/90 z-50">
+            <div id="modal-container" class="modal p-10 rounded-xl text-center text-white max-w-sm">
+                <h2 id="result-title" class="text-5xl font-black italic mb-2 text-yellow-500">WINNER!</h2>
+                <div id="star-rating" class="text-5xl mb-4 text-yellow-400">★★★</div>
+                <p id="result-msg" class="mb-8 text-gray-300 text-lg"></p>
+                
+                <div class="flex flex-col gap-4">
+                    <button id="next-btn" class="bg-yellow-500 hover:bg-yellow-400 text-black font-black py-4 px-8 rounded-lg uppercase italic transition-all">Continue</button>
+                    <button id="upgrade-btn" class="bg-blue-600 hover:bg-blue-500 text-white font-black py-4 px-8 rounded-lg uppercase italic transition-all">Upgrade Max MPH (+25)</button>
+                    <button id="retry-btn" class="bg-gray-700 hover:bg-gray-600 text-white font-black py-4 px-8 rounded-lg uppercase italic transition-all">Retry Race</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Updated countries: Canada first, USA last after Azerbaijan
+    const countries = [
+        "Canada", "Mexico", "UK", "France", "Italy", "Switzerland", "Germany", "Romania", "Belarus", 
+        "Russia", "Serbia", "Saudi Arabia", "Korea", "Japan", "China", "Philippines", "Taiwan", "New Zealand", 
+        "Indonesia", "Mongolia", "Somalia", "Australia", "Myanmar", "Thailand", "India", "Pakistan", 
+        "Afghanistan", "Portugal", "Denmark", "Finland", "Ireland", "Scotland", "Azerbaijan", "USA"
+    ];
+
+    // Map countries to distinct primary colors for cars
+    const countryColors = {
+        "Canada": "#ef4444", "Mexico": "#10b981", "UK": "#1d4ed8", "France": "#3b82f6", "Italy": "#22c55e",
+        "Switzerland": "#dc2626", "Germany": "#000000", "Romania": "#facc15", "Belarus": "#ef4444",
+        "Russia": "#ffffff", "Serbia": "#1e40af", "Saudi Arabia": "#15803d", "Korea": "#1d4ed8",
+        "Japan": "#ffffff", "China": "#dc2626", "Philippines": "#1d4ed8", "Taiwan": "#ef4444",
+        "New Zealand": "#000000", "Indonesia": "#ef4444", "Mongolia": "#1d4ed8", "Somalia": "#3b82f6",
+        "Australia": "#1e3a8a", "Myanmar": "#facc15", "Thailand": "#1d4ed8", "India": "#f59e0b",
+        "Pakistan": "#15803d", "Afghanistan": "#000000", "Portugal": "#15803d", "Denmark": "#dc2626",
+        "Finland": "#3b82f6", "Ireland": "#22c55e", "Scotland": "#2563eb", "Azerbaijan": "#0d9488",
+        "USA": "#1e40af"
+    };
+
+    let gameState = 'MENU';
+    let selectedCountry = 'Canada';
+    let unlockedCountries = ['Canada'];
+    let playerBaseSpeed = 220; 
+    let playerMaxSpeed = 500;
+    let playerCurrentSpeed = 220;
+    let isBoosting = false;
+    let boostAmount = 100;
+    let currentLap = 1;
+    let totalLaps = 6;
+    let playerPos = 0; 
+    let playerX = 0; 
+    let aiRacers = [];
+    let roadWidth = 2400;
+    let segmentLength = 250; 
+    let skyline = []; 
+    
+    const canvas = document.getElementById('road-canvas');
+    const ctx = canvas.getContext('2d');
+
+    const menuOverlay = document.getElementById('menu-overlay');
+    const resultOverlay = document.getElementById('result-overlay');
+    const modalContainer = document.getElementById('modal-container');
+    const countrySelector = document.getElementById('country-selector');
+    const lapCounter = document.getElementById('lap-counter');
+    const speedDisplay = document.getElementById('speed-o');
+    const posCounter = document.getElementById('pos-counter');
+    const boostBtn = document.getElementById('boost-btn');
+    const boostMeter = document.getElementById('boost-meter');
+    const boostMeterContainer = document.getElementById('boost-meter-container');
+    const gameplayUI = document.getElementById('gameplay-ui');
+
+    function initSkyline() {
+        skyline = [];
+        const billboardColors = ['#ef4444', '#3b82f6', '#10b981', '#fbbf24', '#a855f7'];
+        for(let i=0; i<60; i++) {
+            skyline.push({
+                x: i * 250,
+                w: 100 + Math.random() * 150,
+                h: 250 + Math.random() * 500,
+                color: Math.random() > 0.5 ? '#020617' : '#0f172a',
+                hasBillboard: Math.random() > 0.6,
+                billboardColor: billboardColors[Math.floor(Math.random() * billboardColors.length)],
+                windows: Array.from({length: 12}, () => ({
+                    rx: Math.random(), ry: Math.random(), active: Math.random() > 0.3
+                }))
+            });
+        }
+    }
+
+    function initUI() {
+        countrySelector.innerHTML = '';
+        countries.forEach(c => {
+            const btn = document.createElement('button');
+            const isLocked = !unlockedCountries.includes(c);
+            btn.className = `p-2 text-[10px] font-bold rounded border transition-all ${isLocked ? 'bg-black/50 border-gray-800 text-gray-500 opacity-50 cursor-not-allowed' : 'bg-gray-800 border-yellow-600 text-white hover:bg-yellow-600 cursor-pointer'} ${selectedCountry === c ? 'ring-2 ring-white border-white scale-105' : ''}`;
+            btn.innerHTML = `<span>${isLocked ? '🔒' : '🏎️'}</span><br>${c}`;
+            if(!isLocked) {
+                btn.onclick = () => {
+                    selectedCountry = c;
+                    initUI();
+                };
+            }
+            countrySelector.appendChild(btn);
+        });
+    }
+
+    function setupRace() {
+        currentLap = 1;
+        playerPos = 0;
+        playerX = 0;
+        playerCurrentSpeed = playerBaseSpeed;
+        boostAmount = 100;
+        
+        aiRacers = [];
+        const opponentPool = countries.filter(c => c !== selectedCountry);
+        for(let i = 0; i < 5; i++) {
+            const country = opponentPool[Math.floor(Math.random() * opponentPool.length)];
+            aiRacers.push({
+                country: country,
+                z: 2000 + (i * 1800),
+                x: (Math.random() * 1.4) - 0.7,
+                baseSpeed: playerBaseSpeed - 10 + (Math.random() * 20),
+                speed: 0,
+                color: countryColors[country] || '#6366f1'
+            });
+            aiRacers[i].speed = aiRacers[i].baseSpeed;
+        }
+        
+        menuOverlay.style.display = 'none';
+        resultOverlay.classList.add('hidden');
+        boostMeterContainer.classList.remove('hidden');
+        gameplayUI.classList.remove('hidden');
+        initSkyline();
+        gameState = 'RACING';
+    }
+
+    boostBtn.addEventListener('mousedown', () => isBoosting = true);
+    boostBtn.addEventListener('mouseup', () => isBoosting = false);
+    boostBtn.addEventListener('touchstart', (e) => { e.preventDefault(); isBoosting = true; });
+    boostBtn.addEventListener('touchend', (e) => { e.preventDefault(); isBoosting = false; });
+
+    window.addEventListener('mousedown', (e) => {
+        if(gameState !== 'RACING' || e.target === boostBtn) return;
+        const width = window.innerWidth;
+        if(e.clientX < width / 2) playerX -= 0.15; 
+        else playerX += 0.15;
+    });
+
+    function update() {
+        if(gameState !== 'RACING') return;
+
+        const lapDifficultyMultiplier = 1 + (currentLap / 10);
+
+        if (isBoosting && boostAmount > 0) {
+            playerCurrentSpeed = Math.min(playerMaxSpeed, playerCurrentSpeed + 8);
+            boostAmount -= 0.45;
+            boostBtn.classList.add('boost-active');
+            aiRacers.forEach(ai => { ai.speed = ai.baseSpeed * 0.7; });
+        } else {
+            if (playerCurrentSpeed > playerBaseSpeed) playerCurrentSpeed -= 3;
+            else playerCurrentSpeed = playerBaseSpeed;
+
+            if (boostAmount < 100) boostAmount += 0.15; 
+            boostBtn.classList.remove('boost-active');
+            
+            aiRacers.forEach(ai => { 
+                const dist = ai.z - playerPos;
+                if (dist < 0) {
+                    ai.speed = ai.baseSpeed * lapDifficultyMultiplier * 1.2; 
+                } else {
+                    ai.speed = ai.baseSpeed * lapDifficultyMultiplier; 
+                }
+            });
+        }
+
+        boostMeter.style.width = `${boostAmount}%`;
+        playerPos += playerCurrentSpeed / 3.2; 
+        playerX = Math.max(-0.95, Math.min(0.95, playerX));
+        
+        aiRacers.forEach(ai => {
+            ai.z += ai.speed / 3.2;
+            ai.x += (Math.random() - 0.5) * 0.02;
+            ai.x = Math.max(-0.85, Math.min(0.85, ai.x));
+        });
+
+        const circuitLength = 70000;
+        const newLap = Math.floor(playerPos / circuitLength) + 1;
+        if(newLap > currentLap) {
+            currentLap = newLap;
+            if(currentLap > totalLaps) endRace();
+        }
+
+        let rank = 1;
+        aiRacers.forEach(ai => { if(ai.z > playerPos) rank++; });
+        lapCounter.innerText = `Lap ${Math.min(currentLap, totalLaps)}/${totalLaps}`;
+        speedDisplay.innerText = `${Math.floor(playerCurrentSpeed)} MPH`;
+        if (playerCurrentSpeed > 400) speedDisplay.classList.add('speed-warning');
+        else speedDisplay.classList.remove('speed-warning');
+        
+        posCounter.innerText = `POS: ${rank}/6`;
+    }
+
+    function draw() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const w = canvas.width;
+        const h = canvas.height;
+        const horizon = h * 0.45;
+
+        // Sky
+        const grd = ctx.createLinearGradient(0, 0, 0, horizon);
+        grd.addColorStop(0, "#020617");
+        grd.addColorStop(1, "#1e1b4b");
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, w, horizon);
+
+        // Drawing Star Junction Buildings
+        const skylineSpacing = 250;
+        const totalSkylineWidth = skyline.length * skylineSpacing;
+        skyline.forEach(b => {
+            let bx = (b.x - (playerPos / 15)) % totalSkylineWidth;
+            if (bx < 0) bx += totalSkylineWidth;
+            
+            if (bx < w + 300) {
+                ctx.fillStyle = b.color;
+                ctx.fillRect(bx, horizon - b.h, b.w, b.h);
+                
+                ctx.fillStyle = "#fef08a";
+                b.windows.forEach(win => {
+                    if (win.active) {
+                        ctx.globalAlpha = 0.5;
+                        ctx.fillRect(bx + (win.rx * b.w * 0.8), (horizon - b.h) + (win.ry * b.h * 0.8), 3, 5);
+                        ctx.globalAlpha = 1.0;
+                    }
+                });
+
+                if (b.hasBillboard) {
+                    ctx.fillStyle = b.billboardColor;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = b.billboardColor;
+                    const bW = b.w * 0.7;
+                    const bH = b.h * 0.2;
+                    ctx.fillRect(bx + (b.w - bW)/2, (horizon - b.h) + (b.h * 0.1), bW, bH);
+                    
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(bx + (b.w - bW)/2 + 5, (horizon - b.h) + (b.h * 0.1) + 5, bW - 10, bH - 10);
+                    
+                    ctx.shadowBlur = 0;
+                }
+            }
+        });
+
+        // Road
+        const camHeight = 1200;
+        const drawDist = 35; 
+        for(let i = 0; i < drawDist; i++) {
+            const z1 = i * segmentLength;
+            const z2 = (i + 1) * segmentLength;
+            const offset = (playerPos % segmentLength);
+            
+            const scale1 = camHeight / (z1 - offset + 1);
+            const scale2 = camHeight / (z2 - offset + 1);
+            
+            const y1 = horizon + scale1 * 100;
+            const y2 = horizon + scale2 * 100;
+            const w1 = scale1 * roadWidth;
+            const w2 = scale2 * roadWidth;
+            
+            ctx.fillStyle = (Math.floor((playerPos + z1) / segmentLength) % 2 === 0) ? '#111827' : '#030712';
+            ctx.beginPath();
+            ctx.moveTo(w/2 - w1/2, y1);
+            ctx.lineTo(w/2 + w1/2, y1);
+            ctx.lineTo(w/2 + w2/2, y2);
+            ctx.lineTo(w/2 - w2/2, y2);
+            ctx.fill();
+
+            if(Math.floor((playerPos + z1) / segmentLength) % 2 === 0) {
+                ctx.fillStyle = (playerCurrentSpeed > 400) ? '#ef4444' : (isBoosting ? '#ef4444' : '#fbbf24');
+                const lw1 = w1 * 0.04;
+                const lw2 = w2 * 0.04;
+                ctx.beginPath();
+                ctx.moveTo(w/2 - lw1/2, y1); ctx.lineTo(w/2 + lw1/2, y1);
+                ctx.lineTo(w/2 + lw2/2, y2); ctx.lineTo(w/2 - lw2/2, y2);
+                ctx.fill();
+            }
+        }
+
+        // Draw AI
+        aiRacers.forEach(ai => {
+            const relativeZ = ai.z - playerPos;
+            if(relativeZ > -200 && relativeZ < 10000) {
+                const scale = camHeight / (Math.max(1, relativeZ) + 1);
+                const aY = horizon + scale * 100;
+                const aX = w/2 + (ai.x * scale * roadWidth/2);
+                const aSize = scale * 150;
+                if(aY < h + 200) draw3DCar(aX, aY, ai.country, false, aSize, ai.color);
+            }
+        });
+
+        // Draw Player with country-specific color
+        const pY = h - 140;
+        const pX = w/2 + (playerX * w/2.8);
+        const pColor = countryColors[selectedCountry] || '#fbbf24';
+        draw3DCar(pX, pY, selectedCountry, true, 180, pColor);
+    }
+
+    function draw3DCar(x, y, label, isPlayer, size, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, size * 0.6, size * 0.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const h = size * 0.4;
+        const w = size;
+
+        // Body color
+        ctx.fillStyle = color;
+        ctx.fillRect(-w/2, -h/2, w, h/2);
+
+        // If player is boosting at high speeds, add glow
+        if (isPlayer && isBoosting) {
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ef4444';
+        }
+
+        // Cabin
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(-w/2, -h/2);
+        ctx.lineTo(w/2, -h/2);
+        ctx.lineTo(w/2.5, -h);
+        ctx.lineTo(-w/2.5, -h);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+
+        // Front window
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.moveTo(-w/2.6, -h/1.2);
+        ctx.lineTo(w/2.6, -h/1.2);
+        ctx.lineTo(w/2.2, -h/2);
+        ctx.lineTo(-w/2.2, -h/2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Country Tag
+        ctx.fillStyle = '#fff';
+        ctx.font = `bold ${size/6}px Arial`;
+        ctx.textAlign = 'center';
+        ctx.fillText(label.substring(0,3).toUpperCase(), 0, -h/6);
+
+        // Detail lines / Stripe
+        ctx.fillStyle = 'rgba(255,255,255,0.3)';
+        ctx.fillRect(-w/2, -h/4, w, h/8);
+
+        // Wheels
+        ctx.fillStyle = '#000';
+        ctx.fillRect(-w/2, -h/10, w/6, h/5);
+        ctx.fillRect(w/3, -h/10, w/6, h/5);
+
+        ctx.restore();
+    }
+
+    function endRace() {
+        gameState = 'END';
+        const rank = getRank();
+        resultOverlay.classList.remove('hidden');
+        boostMeterContainer.classList.add('hidden');
+        gameplayUI.classList.add('hidden');
+        
+        if(rank === 1) {
+            modalContainer.className = "modal p-10 rounded-xl text-center text-white max-w-sm";
+            document.getElementById('result-title').innerText = "JUNCTION CHAMPION!";
+            document.getElementById('result-title').className = "text-4xl font-black italic mb-2 text-yellow-500";
+            document.getElementById('star-rating').innerText = "★★★";
+            
+            const currentIndex = countries.indexOf(selectedCountry);
+            const nextCountry = countries[currentIndex + 1];
+            
+            if(nextCountry && !unlockedCountries.includes(nextCountry)) {
+                unlockedCountries.push(nextCountry);
+                document.getElementById('result-msg').innerText = `${nextCountry} has been unlocked!`;
+            } else if (selectedCountry === "USA") {
+                document.getElementById('result-msg').innerText = `GRAND CHAMPION! You've conquered the USA!`;
+            } else {
+                document.getElementById('result-msg').innerText = `Legendary! You owned Star Junction!`;
+            }
+            initUI();
+        } else {
+            modalContainer.className = "modal failed-modal p-10 rounded-xl text-center text-white max-w-sm";
+            document.getElementById('result-title').innerText = "RACE FAILED!";
+            document.getElementById('result-title').className = "text-4xl font-black italic mb-2 text-red-500";
+            document.getElementById('star-rating').innerText = "☆☆☆";
+            document.getElementById('result-msg').innerText = `Finished POS: ${rank}. Star Junction is too tough!`;
+        }
+    }
+
+    function getRank() {
+        let rank = 1;
+        aiRacers.forEach(ai => { if(ai.z > playerPos) rank++; });
+        return rank;
+    }
+
+    document.getElementById('start-btn').onclick = setupRace;
+    document.getElementById('next-btn').onclick = () => {
+        resultOverlay.classList.add('hidden');
+        menuOverlay.style.display = 'flex';
+        gameState = 'MENU';
+    };
+    document.getElementById('retry-btn').onclick = setupRace;
+    document.getElementById('upgrade-btn').onclick = () => {
+        playerBaseSpeed += 25;
+        setupRace();
+    };
+
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    window.onload = () => {
+        initUI();
+        gameLoop();
+    };
+</script>
+</body>
+</html>

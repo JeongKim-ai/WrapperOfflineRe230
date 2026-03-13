@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta charset="UTF-8"/>
+		<link rel="icon" href="/favicon.ico" type="image/png" />
+		<title>Settings - Wrapper: Offline</title>
+		<meta name="description" content="Wrapper: Offline's settings"/>
+		<link rel="stylesheet" type="text/css" href="/pages/css/global.css"/>
+		<link rel="stylesheet" type="text/css" href="/pages/css/importer.css"/>
+		<script src="/pages/js/jquery.js"></script>
+		<script src="/pages/js/global.js"></script>
+		<script>const IS_STUDIO = false;</script>
+	</head>
+
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Trouble Tracker: War Zone</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            touch-action: manipulation;
+            cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M8 4l16 12L8 28V4z' fill='black' stroke='white' stroke-width='2'/%3E%3C/svg%3E"), auto;
+        }
+
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background: #2d2d2d;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .screen {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.85);
+            z-index: 20;
+            color: white;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        .danger-zone {
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            width: 60px;
+            background: linear-gradient(to right, transparent, rgba(220, 38, 38, 0.3));
+            border-left: 2px solid #dc2626;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            writing-mode: vertical-rl;
+            color: #dc2626;
+            font-weight: 900;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            pointer-events: none;
+        }
+
+        #flash {
+            position: fixed;
+            inset: 0;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 50;
+        }
+
+        .powerup-indicator {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(59, 130, 246, 0.8);
+            padding: 8px 20px;
+            border-radius: 99px;
+            font-weight: bold;
+            font-size: 0.8rem;
+            color: white;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.7; }
+            50% { opacity: 1; }
+            100% { opacity: 0.7; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="flash"></div>
+
+    <div class="ui-overlay">
+        <div class="bg-red-900 border-2 border-red-600 text-white px-4 py-2 rounded shadow-2xl">
+            <p class="text-[10px] uppercase tracking-[0.2em] font-bold text-red-300">Intel Points</p>
+            <p id="score-display" class="text-3xl font-black">0</p>
+        </div>
+    </div>
+
+    <div id="powerup-ui" class="powerup-indicator hidden">HERO ACTIVE</div>
+
+    <div class="danger-zone">ESCAPE THRESHOLD</div>
+
+    <div id="start-screen" class="screen">
+        <h1 class="text-6xl font-black mb-2 uppercase italic tracking-tighter">FALLEN CITY</h1>
+        <p class="text-gray-400 mb-8 max-w-xs text-center border-t border-b border-gray-700 py-4">
+            Order has collapsed. Neutralize the defectors (4pts each). Recruit blue Heroes to defend the line.
+        </p>
+        <button id="start-btn" class="bg-red-700 hover:bg-red-600 text-white px-12 py-4 rounded font-black text-xl transition-all border-b-4 border-red-900 active:border-b-0 active:translate-y-1">ENGAGE CONTACT</button>
+    </div>
+
+    <div id="game-over-screen" class="screen hidden">
+        <h2 class="text-red-500 font-bold mb-1 tracking-widest">CONTAINMENT BREACH</h2>
+        <p class="text-6xl font-black mb-6">RUINED</p>
+        <div class="text-center mb-10 bg-black/50 p-6 rounded-lg border border-white/10">
+            <p class="text-gray-500 uppercase text-xs font-bold mb-1">Total Intelligence</p>
+            <p id="final-score" class="text-5xl font-black text-white">0</p>
+        </div>
+        <button id="restart-btn" class="bg-white text-black px-12 py-4 rounded font-black text-xl hover:bg-gray-200 transition-all">REDEPLOY</button>
+    </div>
+
+    <canvas id="game-canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const scoreDisplay = document.getElementById('score-display');
+        const finalScore = document.getElementById('final-score');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const powerupUI = document.getElementById('powerup-ui');
+        const flash = document.getElementById('flash');
+
+        let score = 0;
+        let gameActive = false;
+        let enemies = [];
+        let particles = [];
+        let powerups = [];
+        let heroes = [];
+        let lastSpawn = 0;
+        let lastPowerupSpawn = 0;
+        let spawnRate = 1800; 
+        let speedMultiplier = 1;
+        let animationFrame;
+        let difficultyTriggered = false;
+
+        let ruins = [];
+        function initRuins() {
+            ruins = [];
+            for (let i = 0; i < 15; i++) {
+                ruins.push({
+                    x: Math.random() * canvas.width,
+                    width: 50 + Math.random() * 150,
+                    height: 100 + Math.random() * 400,
+                    shade: 20 + Math.random() * 30
+                });
+            }
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            initRuins();
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 8;
+                this.vy = (Math.random() - 0.5) * 8;
+                this.size = Math.random() * 4 + 2;
+                this.life = 1.0;
+                this.color = color;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= 0.03;
+            }
+            draw() {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.size, this.size);
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        class Hero {
+            constructor() {
+                this.x = canvas.width - 150;
+                this.y = Math.random() * (canvas.height - 200) + 100;
+                this.targetY = this.y;
+                this.width = 40;
+                this.height = 70;
+                this.life = 15000; // 15 seconds
+                this.lastShot = 0;
+                this.startTime = Date.now();
+            }
+            update() {
+                const now = Date.now();
+                if (now - this.startTime > this.life) return false;
+
+                // Move towards nearest enemy
+                if (enemies.length > 0) {
+                    let nearest = enemies[0];
+                    let minDist = canvas.width;
+                    enemies.forEach(en => {
+                        let d = Math.abs(en.y - this.y);
+                        if (d < minDist) {
+                            minDist = d;
+                            nearest = en;
+                        }
+                    });
+                    this.targetY = nearest.y;
+                    this.y += (this.targetY - this.y) * 0.05;
+
+                    // Shoot
+                    if (now - this.lastShot > 1000) {
+                        this.shoot(nearest);
+                        this.lastShot = now;
+                    }
+                }
+                return true;
+            }
+            shoot(target) {
+                // Flash shot line
+                ctx.strokeStyle = 'rgba(59, 130, 246, 0.5)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y + 20);
+                ctx.lineTo(target.x + 20, target.y + 35);
+                ctx.stroke();
+                
+                // Manual trigger hit on enemy
+                const index = enemies.indexOf(target);
+                if (index > -1) {
+                    createExplosion(target.x + 20, target.y + 35, '#000');
+                    enemies.splice(index, 1);
+                    addScore(4);
+                }
+            }
+            draw() {
+                drawStickFigure(this.x, this.y, '#3b82f6', true); // Blue Hero
+            }
+        }
+
+        class Enemy {
+            constructor() {
+                this.width = 40;
+                this.height = 70;
+                this.x = -50;
+                this.y = Math.random() * (canvas.height - 180) + 80;
+                this.speed = (Math.random() * 2 + 1.5) * speedMultiplier;
+                this.animOffset = Math.random() * Math.PI * 2;
+                this.isPowerup = false;
+            }
+
+            update() {
+                this.x += this.speed;
+                if (this.x > canvas.width - 65) {
+                    endGame();
+                }
+            }
+
+            draw() {
+                drawStickFigure(this.x, this.y, '#000000', false, this.animOffset);
+            }
+        }
+
+        class PowerupIcon {
+            constructor() {
+                this.x = -50;
+                this.y = Math.random() * (canvas.height - 180) + 80;
+                this.speed = 3;
+                this.animOffset = Math.random() * Math.PI * 2;
+                this.width = 40;
+                this.height = 70;
+            }
+            update() {
+                this.x += this.speed;
+                return this.x < canvas.width;
+            }
+            draw() {
+                drawStickFigure(this.x, this.y, '#3b82f6', false, this.animOffset, true);
+            }
+        }
+
+        function drawStickFigure(x, y, color, isHero = false, animOffset = 0, isPowerup = false) {
+            const bounce = Math.sin(Date.now() / 120 + animOffset) * 4;
+            const swing = Math.sin(Date.now() / 120 + animOffset) * 12;
+
+            ctx.save();
+            ctx.translate(x + 20, y + 35);
+            
+            // Aura for Powerup or Hero
+            if (isPowerup || isHero) {
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = color;
+            }
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+
+            // Head
+            ctx.beginPath();
+            ctx.arc(0, -28 + bounce, 7, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.stroke();
+
+            // Body
+            ctx.beginPath();
+            ctx.moveTo(0, -21 + bounce);
+            ctx.lineTo(0, 10 + bounce);
+            ctx.stroke();
+
+            // Arms
+            ctx.beginPath();
+            ctx.moveTo(0, -12 + bounce);
+            ctx.lineTo(swing, 5 + bounce);
+            ctx.moveTo(0, -12 + bounce);
+            ctx.lineTo(-swing, 5 + bounce);
+            ctx.stroke();
+
+            // Legs
+            ctx.beginPath();
+            ctx.moveTo(0, 10 + bounce);
+            ctx.lineTo(swing, 35);
+            ctx.moveTo(0, 10 + bounce);
+            ctx.lineTo(-swing, 35);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function drawBackground() {
+            const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0, '#1a1a1a');
+            grad.addColorStop(1, '#332222');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ruins.forEach(r => {
+                ctx.fillStyle = `rgb(${r.shade}, ${r.shade}, ${r.shade})`;
+                ctx.fillRect(r.x, canvas.height - r.height, r.width, r.height);
+                ctx.fillStyle = '#111';
+                for(let j=0; j<5; j++) {
+                    ctx.fillRect(r.x + 10, canvas.height - r.height + 20 + (j*40), r.width - 20, 15);
+                }
+            });
+
+            ctx.fillStyle = 'rgba(50, 50, 50, 0.1)';
+            for(let i=0; i<3; i++) {
+                ctx.beginPath();
+                ctx.arc((Date.now()/50 + i*400) % canvas.width, canvas.height - 100 - (i*50), 100, 0, Math.PI*2);
+                ctx.fill();
+            }
+
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, canvas.height - 50, canvas.width, 50);
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 20; i++) {
+                particles.push(new Particle(x, y, color));
+                particles.push(new Particle(x, y, '#440000'));
+            }
+        }
+
+        function addScore(pts) {
+            score += pts;
+            scoreDisplay.innerText = score;
+            
+            // Difficulty surge at 30 points
+            if (score >= 30 && !difficultyTriggered) {
+                difficultyTriggered = true;
+                spawnRate = 400; // Drastic drop in spawn interval
+                speedMultiplier = 2.5; // High speed
+                flash.style.backgroundColor = '#ff0000';
+                flash.style.opacity = '0.3';
+                setTimeout(() => {
+                    flash.style.opacity = '0';
+                    flash.style.backgroundColor = '#ffffff';
+                }, 500);
+            }
+        }
+
+        function handleShot(e) {
+            if (!gameActive) return;
+            
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.clientX || (e.touches ? e.touches[0].clientX : 0);
+            const clientY = e.clientY || (e.touches ? e.touches[0].clientY : 0);
+            const mouseX = clientX - rect.left;
+            const mouseY = clientY - rect.top;
+
+            let hit = false;
+
+            // Check Powerups first
+            for (let i = powerups.length - 1; i >= 0; i--) {
+                const p = powerups[i];
+                if (mouseX > p.x && mouseX < p.x + p.width && mouseY > p.y && mouseY < p.y + p.height) {
+                    createExplosion(p.x + 20, p.y + 35, '#3b82f6');
+                    powerups.splice(i, 1);
+                    heroes.push(new Hero());
+                    powerupUI.classList.remove('hidden');
+                    setTimeout(() => powerupUI.classList.add('hidden'), 15000);
+                    return;
+                }
+            }
+
+            // Check Enemies
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const en = enemies[i];
+                if (mouseX > en.x - 10 && mouseX < en.x + en.width + 10 &&
+                    mouseY > en.y - 10 && mouseY < en.y + en.height + 10) {
+                    
+                    createExplosion(en.x + 20, en.y + 35, '#000');
+                    enemies.splice(i, 1);
+                    addScore(4);
+                    hit = true;
+                    break;
+                }
+            }
+
+            if (hit) {
+                flash.style.opacity = '0.15';
+                setTimeout(() => flash.style.opacity = '0', 40);
+            }
+        }
+
+        canvas.addEventListener('mousedown', handleShot);
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            handleShot(e);
+        }, { passive: false });
+
+        function gameLoop() {
+            if (!gameActive) return;
+
+            drawBackground();
+
+            const now = Date.now();
+            
+            // Enemy Spawning
+            if (now - lastSpawn > spawnRate) {
+                enemies.push(new Enemy());
+                lastSpawn = now;
+                // Standard ramping (if not already triggered by 30pts)
+                if (!difficultyTriggered) {
+                    spawnRate = Math.max(350, spawnRate * 0.985);
+                    speedMultiplier += 0.01;
+                }
+            }
+
+            // Powerup Spawning
+            if (now - lastPowerupSpawn > 10000) { // Every 10 seconds
+                powerups.push(new PowerupIcon());
+                lastPowerupSpawn = now;
+            }
+
+            // Update Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                particles[i].draw();
+                if (particles[i].life <= 0) particles.splice(i, 1);
+            }
+
+            // Update Powerups
+            for (let i = powerups.length - 1; i >= 0; i--) {
+                if (!powerups[i].update()) powerups.splice(i, 1);
+                else powerups[i].draw();
+            }
+
+            // Update Heroes
+            for (let i = heroes.length - 1; i >= 0; i--) {
+                if (!heroes[i].update()) heroes.splice(i, 1);
+                else heroes[i].draw();
+            }
+
+            // Update Enemies
+            enemies.forEach(en => {
+                en.update();
+                en.draw();
+            });
+
+            animationFrame = requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            score = 0;
+            scoreDisplay.innerText = "0";
+            enemies = [];
+            particles = [];
+            powerups = [];
+            heroes = [];
+            spawnRate = 1800;
+            speedMultiplier = 1;
+            difficultyTriggered = false;
+            gameActive = true;
+            powerupUI.classList.add('hidden');
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            cancelAnimationFrame(animationFrame);
+            gameLoop();
+        }
+
+        function endGame() {
+            gameActive = false;
+            finalScore.innerText = score;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+    </script>
+</body>
+</html>
